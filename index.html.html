@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand Synth — PC</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: #04080f; color: #a0dcff; font-family: sans-serif;
+            height: 100vh; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 14px; overflow: hidden;
+        }
+        h1 { font-size: 13px; font-weight: 400; letter-spacing: 4px; color: rgba(160,220,255,0.22); text-transform: uppercase; }
+        #app-container {
+            position: relative; width: 88vw; max-width: 900px; height: 64vh;
+            border-radius: 16px; overflow: hidden; border: 1px solid rgba(160,220,255,0.07);
+        }
+        #wave-canvas, #hand-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+        #wave-canvas { z-index: 1; background: #04080f; }
+        #hand-canvas { z-index: 2; }
+        video { display: none; }
+        #start-overlay {
+            position: absolute; inset: 0; z-index: 20;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 18px;
+            background: rgba(4,8,15,0.97);
+        }
+        .start-title { font-size: 20px; letter-spacing: 3px; color: rgba(160,220,255,0.75); }
+        .start-hint  { font-size: 12px; color: rgba(160,220,255,0.32); text-align: center; line-height: 2.4; }
+        .btn {
+            border: 1px solid rgba(160,220,255,0.35); padding: 12px 34px;
+            border-radius: 50px; font-size: 15px; background: transparent;
+            color: rgba(160,220,255,0.65); cursor: pointer; letter-spacing: 1px;
+            transition: border-color 0.25s, color 0.25s;
+        }
+        .btn:hover { border-color: rgba(160,220,255,0.7); color: #a0dcff; }
+
+        #info-bar { display: flex; gap: 8px; width: 88vw; max-width: 900px; }
+        .info-card {
+            flex: 1; background: rgba(160,220,255,0.025);
+            border: 0.5px solid rgba(160,220,255,0.06);
+            border-radius: 10px; padding: 8px 12px;
+            display: flex; flex-direction: column; gap: 5px;
+        }
+        .info-label { font-size: 9px; color: rgba(160,220,255,0.25); letter-spacing: 1.5px; text-transform: uppercase; }
+        .info-value { font-size: 14px; font-weight: 500; color: rgba(160,220,255,0.65); }
+        .info-bar-track { height: 1.5px; background: rgba(160,220,255,0.07); border-radius: 2px; overflow: hidden; }
+        .info-bar-fill  { height: 100%; background: rgba(160,220,255,0.45); border-radius: 2px; width: 0%; transition: width 0.15s; }
+        .info-bar-fill.pink { background: rgba(255,160,220,0.5); }
+
+        #note-row { display: flex; gap: 4px; width: 88vw; max-width: 900px; }
+        .note-key {
+            flex: 1; height: 26px; border-radius: 5px;
+            border: 0.5px solid rgba(160,220,255,0.06);
+            background: rgba(160,220,255,0.02);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 9px; color: rgba(160,220,255,0.16);
+            transition: background 0.3s, color 0.3s, border-color 0.3s;
+        }
+        .note-key.active-0 { background: rgba(160,220,255,0.12); color: rgba(160,220,255,0.85); border-color: rgba(160,220,255,0.3); }
+        .note-key.active-1 { background: rgba(255,160,220,0.10); color: rgba(255,160,220,0.85); border-color: rgba(255,160,220,0.3); }
+
+        #bottom-row { display: flex; align-items: center; justify-content: space-between; width: 88vw; max-width: 900px; }
+        #status { font-size: 10px; color: rgba(160,220,255,0.18); letter-spacing: 1px; }
+        #layer-pills { display: flex; gap: 8px; }
+        .pill {
+            font-size: 9px; letter-spacing: 1px; text-transform: uppercase;
+            padding: 3px 10px; border-radius: 20px;
+            border: 0.5px solid rgba(160,220,255,0.1);
+            color: rgba(160,220,255,0.2);
+            transition: background 0.25s, color 0.25s, border-color 0.25s;
+        }
+        .pill.on-blue { background: rgba(160,220,255,0.1); color: rgba(160,220,255,0.8); border-color: rgba(160,220,255,0.3); }
+        .pill.on-pink { background: rgba(255,160,220,0.08); color: rgba(255,160,220,0.8); border-color: rgba(255,160,220,0.3); }
+    </style>
+</head>
+<body>
+
+<h1>✦ hand synth ✦</h1>
+
+<div id="app-container">
+    <canvas id="wave-canvas"></canvas>
+    <canvas id="hand-canvas"></canvas>
+    <video id="input_video" playsinline muted autoplay></video>
+    <div id="start-overlay">
+        <p class="start-title">Hand Synth</p>
+        <p class="start-hint">
+            יד שמאל — פד רחב &nbsp;·&nbsp; יד ימין — קסילופון עדין<br>
+            ציר X — תו &nbsp;·&nbsp; ציר Y — עוצמה ופילטר
+        </p>
+        <button class="btn" onclick="init()">✦ התחל</button>
+    </div>
+</div>
+
+<div id="note-row"></div>
+
+<div id="info-bar">
+    <div class="info-card">
+        <span class="info-label">יד 1 — פד</span>
+        <span class="info-value" id="note1">—</span>
+        <div class="info-bar-track"><div class="info-bar-fill" id="bar1"></div></div>
+    </div>
+    <div class="info-card">
+        <span class="info-label">יד 2 — קסילופון</span>
+        <span class="info-value" id="note2">—</span>
+        <div class="info-bar-track"><div class="info-bar-fill pink" id="bar2"></div></div>
+    </div>
+    <div class="info-card">
+        <span class="info-label">פילטר</span>
+        <span class="info-value" id="filter-val">—</span>
+        <div class="info-bar-track"><div class="info-bar-fill" id="filter-bar"></div></div>
+    </div>
+    <div class="info-card">
+        <span class="info-label">Velocity</span>
+        <span class="info-value" id="vel-val">—</span>
+        <div class="info-bar-track"><div class="info-bar-fill" id="vel-bar"></div></div>
+    </div>
+</div>
+
+<div id="bottom-row">
+    <div id="status"></div>
+    <div id="layer-pills">
+        <span class="pill" id="pill-pad">פד</span>
+        <span class="pill" id="pill-xyl">קסילופון</span>
+    </div>
+</div>
+
+<script>
+// ─── DOM ─────────────────────────────────────────────────
+const video      = document.getElementById('input_video');
+const waveCanvas = document.getElementById('wave-canvas');
+const handCanvas = document.getElementById('hand-canvas');
+const wCtx       = waveCanvas.getContext('2d');
+const hCtx       = handCanvas.getContext('2d');
+
+// ─── סקאלה פנטטונית — נשמע תמיד הרמוני ─────────────────
+const scale     = [130.81,146.83,164.81,196.00,220.00,261.63,293.66,329.63,392.00,440.00,523.25];
+const noteNames = ['C3','D3','E3','G3','A3','C4','D4','E4','G4','A4','C5'];
+
+// ─── אודיו ───────────────────────────────────────────────
+let padSynth, xylSynth, sharedFilter, sharedReverb, sharedCompressor;
+let lastFilterFreq = 0;
+let activeKeys     = [-1, -1];
+
+// פד — מצב sustain
+let padNote    = null;   // התו הנוכחי של הפד
+let padActive  = false;
+
+// קסילופון — cooldown 500ms
+let xylLastTime = 0;
+const XYL_COOLDOWN = 500;
+
+// ─── סף תנועה — מונע טריגר ממיקום יציב ──────────────────
+let prevPos = [{ x:-1, y:-1 }, { x:-1, y:-1 }];
+const MOVE_THRESHOLD = 0.018;
+
+// ─── מקורות גל ───────────────────────────────────────────
+const waveSources = [
+    { x:0.28, y:0.5, tx:0.28, ty:0.5, amp:0.0,  freq:2.2, active:false }, // יד 0
+    { x:0.72, y:0.5, tx:0.72, ty:0.5, amp:0.0,  freq:2.8, active:false }, // יד 1
+    { x:0.5,  y:0.5, tx:0.5,  ty:0.5, amp:0.15, freq:1.2, active:true  }, // אמביינט
+    { x:0.25, y:0.3, tx:0.25, ty:0.3, amp:0.08, freq:0.9, active:true  },
+    { x:0.75, y:0.7, tx:0.75, ty:0.7, amp:0.07, freq:1.5, active:true  },
+];
+
+// ─── note row ────────────────────────────────────────────
+const noteRow = document.getElementById('note-row');
+noteNames.forEach((n, i) => {
+    const k = document.createElement('div');
+    k.className = 'note-key';
+    k.id = 'key-' + i;
+    k.textContent = n;
+    noteRow.appendChild(k);
+});
+
+function setStatus(t) { document.getElementById('status').textContent = t; }
+function setPill(id, cls) {
+    const el = document.getElementById(id);
+    el.className = 'pill' + (cls ? ' ' + cls : '');
+}
+
+function resizeCanvases() {
+    [waveCanvas, handCanvas].forEach(c => { c.width = c.offsetWidth; c.height = c.offsetHeight; });
+}
+window.addEventListener('resize', resizeCanvases);
+resizeCanvases();
+
+// ─── INIT ─────────────────────────────────────────────────
+async function init() {
+    await Tone.start();
+    document.getElementById('start-overlay').style.display = 'none';
+    setStatus('מגדיר שרשרת אודיו...');
+
+    // שרשרת: synths → filter → reverb → compressor → output
+    sharedCompressor = new Tone.Compressor(-22, 4).toDestination();
+    sharedReverb     = new Tone.Reverb({ decay: 10, wet: 0.6 }).connect(sharedCompressor);
+    sharedFilter     = new Tone.Filter(1200, 'lowpass').connect(sharedReverb);
+
+    // ── יד 1: פד רחב ──────────────────────────────────────
+    // triangle wave + attack ארוך מאוד = גוף רחב ועטוף
+    // chorus קל להרחבת הסטריאו
+    const padChorus = new Tone.Chorus(3, 2.5, 0.4).connect(sharedFilter).start();
+    padSynth = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'triangle' },
+        envelope:   { attack: 3.5, decay: 1.5, sustain: 0.8, release: 7.0 },
+    }).connect(padChorus);
+    padSynth.set({ volume: -18 });
+
+    // ── יד 2: קסילופון עדין ───────────────────────────────
+    // sine ישר + decay קצר + detune קטן לרכות
+    // volume נמוך + HPF קל מסנן את הבסיס החד
+    const xylFilter = new Tone.Filter({ frequency: 300, type: 'highpass' }).connect(sharedFilter);
+    xylSynth = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'sine' },
+        envelope:   { attack: 0.005, decay: 0.7, sustain: 0.0, release: 1.2 },
+    }).connect(xylFilter);
+    xylSynth.set({ volume: -30 }); // עדין מאוד
+
+    setStatus('פותח מצלמה...');
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 1280, height: 720, facingMode: 'user' }
+        });
+        video.srcObject = stream;
+        await video.play();
+    } catch(e) {
+        setStatus('שגיאה: לא ניתן לגשת למצלמה. אפשר הרשאה בדפדפן.');
+        return;
+    }
+
+    setStatus('טוען מודל ידיים...');
+    const handsDetector = new Hands({
+        locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    });
+    handsDetector.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.5, minTrackingConfidence:0.5 });
+    handsDetector.onResults(onHandResults);
+
+    let modelReady = false;
+    async function mpLoop() {
+        if (video.readyState >= 2) {
+            await handsDetector.send({ image: video });
+            if (!modelReady) { modelReady = true; setStatus('מוכן — יד שמאל = פד · יד ימין = קסילופון'); }
+        }
+        requestAnimationFrame(mpLoop);
+    }
+    mpLoop();
+    drawWaves();
+}
+
+// ─── MEDIAPIPE RESULTS ────────────────────────────────────
+const CONNECTIONS = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],
+    [13,17],[17,18],[18,19],[19,20],[0,17]
+];
+
+// אילו ידיים זוהו בפריים הנוכחי
+let detectedHands = [false, false];
+
+function onHandResults(results) {
+    detectedHands = [false, false];
+    hCtx.clearRect(0, 0, handCanvas.width, handCanvas.height);
+    waveSources[0].active = false;
+    waveSources[1].active = false;
+
+    if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        [0,1].forEach(i => highlightKey(i,-1));
+        ['note1','note2'].forEach(id => { document.getElementById(id).textContent = '—'; });
+        // פד — release כשיד 0 נעלמת
+        stopPad();
+        prevPos = [{ x:-1, y:-1 }, { x:-1, y:-1 }];
+        return;
+    }
+
+    results.multiHandLandmarks.forEach((landmarks, index) => {
+        const tip = landmarks[8];
+        const nx  = 1 - tip.x; // מראה
+        const ny  = tip.y;
+
+        const noteIdx  = Math.min(Math.floor(nx * scale.length), scale.length - 1);
+        const freq     = scale[noteIdx];
+        const velocity = parseFloat((0.5 + (1 - ny) * 0.5).toFixed(2));
+
+        detectedHands[index] = true;
+
+        // ─ עדכן מקור גל ───────────────
+        waveSources[index].tx     = nx;
+        waveSources[index].ty     = ny;
+        waveSources[index].active = true;
+        waveSources[index].amp    = 0.26 + velocity * 0.24;
+        waveSources[index].freq   = 1.5 + noteIdx * 0.13;
+
+        // ─ UI ──────────────────────────
+        highlightKey(index, noteIdx);
+        document.getElementById(index===0?'note1':'note2').textContent = noteNames[noteIdx]+' — '+freq.toFixed(1)+' Hz';
+        document.getElementById(index===0?'bar1':'bar2').style.width = Math.round((noteIdx/(scale.length-1))*100)+'%';
+        document.getElementById('vel-val').textContent = velocity.toFixed(2);
+        document.getElementById('vel-bar').style.width = Math.round(velocity*100)+'%';
+
+        // ─ פילטר משותף ─────────────────
+        const tf = Math.max(200, 3500 - ny * 3200);
+        if (Math.abs(tf - lastFilterFreq) > 20) {
+            sharedFilter.frequency.exponentialRampTo(tf, 0.15);
+            lastFilterFreq = tf;
+        }
+        document.getElementById('filter-val').textContent = Math.round(tf)+' Hz';
+        document.getElementById('filter-bar').style.width = Math.round(((tf-200)/3300)*100)+'%';
+
+        // ─ יד 0: פד ────────────────────
+        if (index === 0) {
+            updatePad(freq, noteIdx, velocity);
+        }
+
+        // ─ יד 1: קסילופון ───────────────
+        if (index === 1) {
+            const prev  = prevPos[1];
+            const moved = prev.x < 0
+                       || Math.abs(nx - prev.x) > MOVE_THRESHOLD
+                       || Math.abs(ny - prev.y) > MOVE_THRESHOLD;
+            const ts = Date.now();
+            if (moved && ts - xylLastTime > XYL_COOLDOWN) {
+                // octave לפי גובה: אצבע גבוהה = אוקטבה גבוהה (×2), נמוכה = רגיל
+                const octMult = ny < 0.45 ? 2 : 1;
+                xylSynth.triggerAttackRelease(freq * octMult, '8n', Tone.now(), velocity * 0.6);
+                xylLastTime = ts;
+                prevPos[1]  = { x: nx, y: ny };
+                flashPill('pill-xyl', 'on-pink');
+            } else if (!moved) {
+                prevPos[1] = { x: nx, y: ny };
+            }
+        }
+
+        drawSkeleton(landmarks, index);
+    });
+
+    // אם יד 0 נעלמה בפריים הזה
+    if (!detectedHands[0]) stopPad();
+}
+
+// ─── פד: sustain מלא, מחליף תו בחלקות ─────────────────
+function updatePad(freq, noteIdx, velocity) {
+    if (!padActive) {
+        // התחל פד
+        padSynth.triggerAttack(freq, Tone.now(), velocity * 0.75);
+        padNote   = freq;
+        padActive = true;
+        setPill('pill-pad', 'on-blue');
+    } else if (padNote !== freq) {
+        // החלף תו — release הישן, attack חדש בחפיפה
+        padSynth.triggerRelease(padNote, Tone.now());
+        padSynth.triggerAttack(freq, Tone.now() + 0.05, velocity * 0.75);
+        padNote = freq;
+    }
+}
+
+function stopPad() {
+    if (padActive) {
+        padSynth.releaseAll(Tone.now());
+        padActive = false;
+        padNote   = null;
+        setPill('pill-pad', '');
+    }
+}
+
+// ─── flash pill ──────────────────────────────────────────
+let xylPillTimer = null;
+function flashPill(id, cls) {
+    setPill(id, cls);
+    clearTimeout(xylPillTimer);
+    xylPillTimer = setTimeout(() => setPill(id, ''), 350);
+}
+
+// ─── skeleton ────────────────────────────────────────────
+function drawSkeleton(landmarks, idx) {
+    const W = handCanvas.width, H = handCanvas.height;
+    const pts = landmarks.map(lm => ({ x:(1-lm.x)*W, y:lm.y*H }));
+    const rgb  = idx === 0 ? '120,205,255' : '255,128,198';
+    const glow = idx === 0 ? '165,228,255' : '255,175,228';
+
+    // קווים
+    hCtx.lineWidth   = 1.5;
+    hCtx.strokeStyle = `rgba(${rgb},0.5)`;
+    CONNECTIONS.forEach(([a,b]) => {
+        hCtx.beginPath(); hCtx.moveTo(pts[a].x,pts[a].y); hCtx.lineTo(pts[b].x,pts[b].y); hCtx.stroke();
+    });
+
+    // נקודות
+    pts.forEach((p, i) => {
+        const isTip     = i === 8;
+        const isKnuckle = i % 4 === 0;
+        const r         = isTip ? 8 : isKnuckle ? 4.5 : 3;
+
+        // הילה על אצבע מורה
+        if (isTip) {
+            hCtx.beginPath();
+            hCtx.arc(p.x, p.y, 18, 0, Math.PI*2);
+            hCtx.fillStyle = `rgba(${glow},0.14)`;
+            hCtx.fill();
+            hCtx.beginPath();
+            hCtx.arc(p.x, p.y, 11, 0, Math.PI*2);
+            hCtx.fillStyle = `rgba(${glow},0.22)`;
+            hCtx.fill();
+        }
+
+        hCtx.beginPath();
+        hCtx.arc(p.x, p.y, r, 0, Math.PI*2);
+        hCtx.fillStyle = `rgba(${glow},${isTip ? 1.0 : isKnuckle ? 0.82 : 0.6})`;
+        hCtx.fill();
+    });
+}
+
+function highlightKey(handIdx, keyIdx) {
+    const prev = activeKeys[handIdx];
+    if (prev >= 0) { const el=document.getElementById('key-'+prev); if(el) el.classList.remove('active-0','active-1'); }
+    activeKeys[handIdx] = keyIdx;
+    if (keyIdx >= 0) { const el=document.getElementById('key-'+keyIdx); if(el) el.classList.add('active-'+handIdx); }
+}
+
+// ─── WAVE RENDERER ────────────────────────────────────────
+let time = 0;
+const RES = 72;
+
+function drawWaves() {
+    requestAnimationFrame(drawWaves);
+    time += 0.003;
+
+    const W = waveCanvas.width, H = waveCanvas.height;
+
+    waveSources.forEach(s => {
+        s.x += (s.tx - s.x) * 0.04;
+        s.y += (s.ty - s.y) * 0.04;
+    });
+
+    wCtx.fillStyle = 'rgba(4,8,15,0.15)';
+    wCtx.fillRect(0, 0, W, H);
+
+    // ── קווים אופקיים ──────────────────────────────────
+    for (let row = 0; row <= RES; row++) {
+        const baseY = (row/RES)*H, ny = row/RES;
+        wCtx.beginPath();
+        let started = false;
+
+        for (let col = 0; col <= RES; col++) {
+            const nx = col/RES;
+            let disp=0, cAcc=0;
+
+            waveSources.forEach((src, si) => {
+                if (!src.active && si<2) return;
+                const dx=nx-src.x, dy=ny-src.y;
+                const dist=Math.sqrt(dx*dx+dy*dy)+0.001;
+                const wave=Math.sin(dist*src.freq*20-time*4.5+si*1.5)*src.amp*Math.exp(-dist*2.0);
+                const flow=Math.sin(nx*5+time*1.1+si*0.7+ny*2)*0.035*Math.exp(-dist*3.5);
+                disp+=wave+flow; cAcc+=Math.abs(wave)*src.freq;
+            });
+            disp+=Math.sin(nx*7+time*0.8)*Math.cos(ny*5+time*0.55)*0.018;
+
+            const plotX=nx*W, plotY=baseY+disp*H*0.20;
+            const intensity=Math.min(cAcc*0.45,1.0);
+            const hue=195+intensity*55+time*6, light=22+intensity*30, alpha=0.10+intensity*0.28;
+
+            if (!started){ wCtx.moveTo(plotX,plotY); started=true; }
+            else           wCtx.lineTo(plotX,plotY);
+
+            if (col%9===0 && col>0) {
+                wCtx.strokeStyle=`hsla(${hue},52%,${light}%,${alpha})`;
+                wCtx.lineWidth=0.6+intensity*0.9;
+                wCtx.stroke(); wCtx.beginPath(); wCtx.moveTo(plotX,plotY); started=true;
+            }
+        }
+        wCtx.stroke();
+    }
+
+    // ── קווים אנכיים ───────────────────────────────────
+    for (let col=0; col<=RES; col+=3) {
+        const nx=col/RES;
+        wCtx.beginPath(); let started=false;
+        for (let row=0; row<=RES; row++) {
+            const ny=row/RES, baseX=nx*W, baseY=ny*H;
+            let disp=0;
+            waveSources.forEach((src,si)=>{
+                if (!src.active && si<2) return;
+                const dx=nx-src.x, dy=ny-src.y;
+                const dist=Math.sqrt(dx*dx+dy*dy)+0.001;
+                disp+=Math.sin(dist*src.freq*20-time*4.5+si*1.5)*src.amp*0.45*Math.exp(-dist*2.0);
+            });
+            disp+=Math.sin(ny*6+time*0.75)*0.015;
+            const plotX=baseX+disp*W*0.10, plotY=baseY;
+            if (!started){ wCtx.moveTo(plotX,plotY); started=true; } else wCtx.lineTo(plotX,plotY);
+        }
+        wCtx.strokeStyle='hsla(208,40%,32%,0.07)'; wCtx.lineWidth=0.5; wCtx.stroke();
+    }
+
+    // ── טבעות ──────────────────────────────────────────
+    waveSources.slice(0,2).forEach((src,si)=>{
+        if (!src.active) return;
+        const px=src.x*W, py=src.y*H, hue=si===0?195:315;
+        for (let r=0;r<3;r++) {
+            const radius=((time*55+r*35)%100);
+            const alpha=(1-radius/100)*0.28;
+            if (alpha<=0) continue;
+            wCtx.beginPath(); wCtx.arc(px,py,radius,0,Math.PI*2);
+            wCtx.strokeStyle=`hsla(${hue},65%,62%,${alpha})`; wCtx.lineWidth=0.7; wCtx.stroke();
+        }
+    });
+}
+</script>
+</body>
+</html>
